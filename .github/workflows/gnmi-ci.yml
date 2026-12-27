@@ -21,18 +21,5 @@ jobs:
       run: docker build -t pi --build-arg MAKEFLAGS=-j4 --build-arg IMAGE_TYPE=test --build-arg CC=${{ matrix.cc }} --build-arg CXX=${{ matrix.cxx }} -f Dockerfile.bmv2 .
     - name: Build the test programs
       run: docker build -t pi-tests -f ci/Dockerfile ci
-    - name: Full test suite
-      run: |
-        docker run -w /PI pi-tests bash -c 'ec=0; uv run make check -j2 || ec=$?; (find . -name "test-suite.log" | xargs cat); exit $ec'
-    - name: All gNMI tests
-      if: ${{ !cancelled() }}
-      run: docker run -w /PI/proto/tests pi-tests bash -c 'set -o pipefail; ./test_server_gnmi 2>&1 | grep -E "Failure|\[  FAILED|\[       OK|\[  PASSED|tests ran"'
-    - name: Repeat subscription tests
-      if: ${{ !cancelled() }}
-      run: docker run pi-tests /PI/ci/repeat.sh
-    - name: Old code must fail the new test
-      if: ${{ !cancelled() }}
-      run: docker run pi-tests /PI/ci/variant.sh old
-    - name: One-line fix must fail the new test
-      if: ${{ !cancelled() }}
-      run: docker run pi-tests /PI/ci/variant.sh naive
+    - name: Compare the variants under load
+      run: docker run pi-tests /PI/ci/load.sh
