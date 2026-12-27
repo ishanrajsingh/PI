@@ -10,4 +10,9 @@ run 15 alone
 for _ in $(seq "$(nproc)"); do (while :; do :; done) & done
 run 15 busy
 kill $(jobs -p)
+for log in /tmp/alone.log /tmp/busy.log; do
+  n=$(grep -cE '\[ +(OK|FAILED) +\] .*NoHeartbeat \(' "$log")
+  [ "$n" -eq 15 ] || { echo "new test ran $n times in $log"; exit 1; }
+done
+grep -hE -A8 'test_gnmi.cpp:[0-9]+: Failure' /tmp/alone.log /tmp/busy.log | head -60
 ! grep -hE '\[  FAILED  \] .*StreamSample\.[A-Za-z]+ \(' /tmp/alone.log /tmp/busy.log
