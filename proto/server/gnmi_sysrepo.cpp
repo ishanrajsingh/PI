@@ -690,12 +690,12 @@ class SubscriptionStreamMgr {
           const bool suppress = gnmi_sub.suppress_redundant();
           const bool sample_due = now >=
               (stored_v.last_sampled + nanoseconds(gnmi_sub.sample_interval()));
-          // a suppressed sample still counts, so that a later change is sent at
-          // the next sample and not as soon as we see it
-          if (sample_due) stored_v.last_sampled = now;
           const bool heartbeat_due = suppress &&
               gnmi_sub.heartbeat_interval() > 0 &&
               now >= (last_sent + nanoseconds(gnmi_sub.heartbeat_interval()));
+          // a suppressed sample still counts, so that a later change is sent at
+          // the next sample and not as soon as we see it
+          if (sample_due || heartbeat_due) stored_v.last_sampled = now;
           needs_to_be_sent =
               (sample_due && (has_changed || !suppress)) || heartbeat_due;
         } else if (mode == gnmi::ON_CHANGE) {
