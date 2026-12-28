@@ -13,7 +13,7 @@ else
   wait $p; r=$?; echo "FINISHED status $r"
 fi
 kill $s
-grep -E '\[  FAILED  \].*ms|\[       OK' /tmp/out | sed 's/ (.*//' | sort | uniq -c
+grep -E 'MEASURE|\[  FAILED  \].*ms|\[       OK' /tmp/out | sed 's/ (.*//' | sort | uniq -c
 echo "machine: $(grep -c MACHINE /tmp/stall) late sleeps, $(grep -c DISK /tmp/stall) slow syncs; server: $(grep -c SLOW /tmp/out) slow reads"
 sort -t: -k2 -n -r /tmp/stall | head -8; grep SLOW /tmp/out | head -12
 grep -E -A7 ': Failure' /tmp/out | grep -vE '^WROTE|^DELETE' | head -60

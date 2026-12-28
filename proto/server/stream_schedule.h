@@ -53,7 +53,8 @@ class StreamSchedule {
   // state for one leaf of the subscription
   class Leaf {
     friend class StreamSchedule;
-    TimePoint next_heartbeat{TimePoint::min()};
+    // a leaf is always sent with a sample first
+    TimePoint next_heartbeat{TimePoint::max()};
   };
 
   // Use 0 for no heartbeat. Heartbeats only matter with suppress_redundant.
@@ -67,7 +68,7 @@ class StreamSchedule {
   // The time at which the leaves need to be read again.
   TimePoint next() const { return std::min(next_sample, next_heartbeat); }
 
-  // Call this before each read of the leaves, then needs_update() for each one.
+  // Call this for each read of the leaves, then needs_update() for each one.
   void start_read(TimePoint read_time) {
     now = read_time;
     sample_due = (now >= next_sample);

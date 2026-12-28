@@ -546,6 +546,8 @@ class SubscriptionStreamMgr {
     assert(sub_list.mode() == gnmi::SubscriptionList::STREAM);
     const auto &prefix = sub_list.prefix();
     Lock lock(m);
+    // with long intervals, the last refresh by run() can be a long time ago
+    sr_session_refresh(session.sess);
     for (const auto &subscription : sub_list.subscription()) {
       // sanity-check Subscription message
       if (subscription.mode() == gnmi::TARGET_DEFINED) {
@@ -661,7 +663,6 @@ class SubscriptionStreamMgr {
 
       // important to refresh the session in case a Set request happened since
       // the last call to process()
-      const auto woke = StreamSchedule::Clock::now();
       sr_session_refresh(session.sess);
       const auto now = StreamSchedule::Clock::now();
       for (auto &subscription : subscriptions) {
@@ -669,15 +670,6 @@ class SubscriptionStreamMgr {
           subscription.process(session, stream, now);
       }
       last_process = StreamSchedule::Clock::now();
-      auto ms = [](StreamSchedule::Clock::duration d) {
-        return std::chrono::duration<double, std::milli>(d).count();
-      };
-      if (last_process - next_process > std::chrono::milliseconds(20)) {
-        fprintf(stderr, "SLOW at %.3f: woke late %.1f refresh %.1f read %.1f\n",
-                std::chrono::duration<double>(
-                    std::chrono::system_clock::now().time_since_epoch()).count(),
-                ms(woke - next_process), ms(now - woke), ms(last_process - now));
-      }
     }
   }
 
@@ -687,7 +679,7 @@ class SubscriptionStreamMgr {
         : xpath(xpath), schedule(make_schedule(gnmi_sub)) { }
 
     // The time at which process() needs to be called again.
-    TimePoint next() const { return schedule.next(); }
+    TimePoint next() const { return std::max(schedule.next(), retry_at); }
 
     // now is the time at which the caller found that this subscription is due.
     // Subscriptions which are due at the same time share it.
@@ -698,10 +690,13 @@ class SubscriptionStreamMgr {
       int rc = SR_ERR_OK;
 
       const auto collected_at = std::chrono::system_clock::now();
-      schedule.start_read(now);
-
       rc = sr_get_items_iter(session.sess, xpath.c_str(), &iter);
-      if (rc != SR_ERR_OK) return false;
+      if (rc != SR_ERR_OK) {
+        // still due, but don't hog the CPU if the error persists
+        retry_at = now + refresh_int;
+        return false;
+      }
+      schedule.start_read(now);
 
       // Just like for ONCE subscriptions we send an update for each individual
       // leaf, we do not use any_val to aggregate in a ygot-generated protobuf
@@ -769,6 +764,7 @@ class SubscriptionStreamMgr {
 
     std::string xpath;
     StreamSchedule schedule;
+    TimePoint retry_at{TimePoint::min()};  // only used after an error
     struct StoredValue {
       gnmi::TypedValue v;  // last value sent
       bool sent{false};

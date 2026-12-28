@@ -197,6 +197,20 @@ TEST_F(TestStreamSchedule, NewLeaf) {
   EXPECT_TRUE(leaf_2.read(&schedule, 100));
 }
 
+// The heartbeat of one leaf does not send a new leaf before the next sample.
+TEST_F(TestStreamSchedule, NewLeafWithHeartbeat) {
+  auto schedule = make_schedule(100, true, 75);
+  Leaf leaf_1, leaf_2;
+  Times sent_1, sent_2;
+  for (int time = 0; time <= 300; time = next(schedule)) {
+    schedule.start_read(at(time));
+    if (leaf_1.read(&schedule, time)) sent_1.push_back(time);
+    if (time >= 50 && leaf_2.read(&schedule, time)) sent_2.push_back(time);
+  }
+  EXPECT_EQ(sent_1, Times({0, 75, 150, 225, 300}));
+  EXPECT_EQ(sent_2, Times({100, 175, 250}));
+}
+
 TEST_F(TestStreamSchedule, NoLeaves) {
   auto schedule = make_schedule(75, true, 20);
   schedule.start_read(at(0));

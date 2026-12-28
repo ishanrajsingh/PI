@@ -6,58 +6,35 @@ permissions:
   contents: read
 jobs:
   test:
+    name: ${{ matrix.part }} (${{ matrix.cxx }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-        - {cxx: g++, cc: gcc}
-        - {cxx: clang++, cc: clang}
+        part: [suite, stream-1, stream-2]
+        cxx: [g++, clang++]
     steps:
     - uses: actions/checkout@v7
       with:
         submodules: recursive
     - name: Build test image
-      run: docker build -t pi --build-arg MAKEFLAGS=-j4 --build-arg IMAGE_TYPE=test --build-arg CC=${{ matrix.cc }} --build-arg CXX=${{ matrix.cxx }} -f Dockerfile.bmv2 .
+      run: docker build -t pi --build-arg MAKEFLAGS=-j4 --build-arg IMAGE_TYPE=test --build-arg CC=${{ matrix.cxx == 'g++' && 'gcc' || 'clang' }} --build-arg CXX=${{ matrix.cxx }} -f Dockerfile.bmv2 .
     - name: Build the test programs
       run: docker build -t pi-tests -f ci/Dockerfile ci
     - name: Full test suite
+      if: matrix.part == 'suite'
       run: |
         docker run -w /PI pi-tests bash -c 'ec=0; uv run make check -j2 || ec=$?; (find . -name "test-suite.log" | xargs cat); exit $ec'
-    - name: All gNMI tests
-      if: ${{ !cancelled() }}
-      run: docker run -w /PI/proto/tests pi-tests bash -c 'set -o pipefail; ./test_stream_schedule | tail -1; ./test_server_gnmi 2>&1 | grep -E "Failure|MEASURE|\[  FAILED|\[       OK|\[  PASSED|tests ran"'
-    - name: Build the original code
-      run: docker build -t pi-base -f ci/base/Dockerfile ci/base
-    - name: Old tests, original code 1
-      if: ${{ !cancelled() }}
-      timeout-minutes: 7
-      run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-base /run.sh 300 --gtest_filter=*StreamSample.Default:*StreamSample.UpdatesOnly:*StreamOnChange.*-*Short*:*Unsupported* --gtest_repeat=30"
-    - name: Old tests, fix 1
-      if: ${{ !cancelled() }}
-      timeout-minutes: 7
-      run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-tests /run.sh 300 --gtest_filter=*StreamSample.Default:*StreamSample.UpdatesOnly:*StreamOnChange.*-*Short*:*Unsupported* --gtest_repeat=30"
-    - name: Old tests, original code 2
-      if: ${{ !cancelled() }}
-      timeout-minutes: 7
-      run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-base /run.sh 300 --gtest_filter=*StreamSample.Default:*StreamSample.UpdatesOnly:*StreamOnChange.*-*Short*:*Unsupported* --gtest_repeat=30"
-    - name: Old tests, fix 2
-      if: ${{ !cancelled() }}
-      timeout-minutes: 7
-      run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-tests /run.sh 300 --gtest_filter=*StreamSample.Default:*StreamSample.UpdatesOnly:*StreamOnChange.*-*Short*:*Unsupported* --gtest_repeat=30"
-    - name: Old tests, original code 3
-      if: ${{ !cancelled() }}
-      timeout-minutes: 7
-      run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-base /run.sh 300 --gtest_filter=*StreamSample.Default:*StreamSample.UpdatesOnly:*StreamOnChange.*-*Short*:*Unsupported* --gtest_repeat=30"
-    - name: Old tests, fix 3
-      if: ${{ !cancelled() }}
-      timeout-minutes: 7
-      run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-tests /run.sh 300 --gtest_filter=*StreamSample.Default:*StreamSample.UpdatesOnly:*StreamOnChange.*-*Short*:*Unsupported* --gtest_repeat=30"
-    - name: All stream tests 50 times
-      if: ${{ !cancelled() }}
-      timeout-minutes: 15
-      run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-tests /run.sh 780 --gtest_filter=*Stream*-*Measure --gtest_repeat=50"
+    - name: Measure
+      if: matrix.part == 'suite' && !cancelled()
+      run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-tests /run.sh 200 --gtest_filter=*Measure"
+    - name: Second list with the earlier server code
+      if: matrix.part == 'suite' && !cancelled()
+      run: "docker build -t pi-old -f ci/old/Dockerfile ci/old && ! docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-old /run.sh 60 --gtest_filter=*SecondSubscriptionList"
+    - name: Stream tests 25 times
+      if: matrix.part != 'suite'
+      run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-tests /run.sh 500 --gtest_filter=*Stream*-*Measure --gtest_repeat=25"
   bazel:
     runs-on: ubuntu-latest
     steps:
