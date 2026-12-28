@@ -7,6 +7,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -27,9 +28,22 @@ jobs:
     - name: All gNMI tests
       if: ${{ !cancelled() }}
       run: docker run -w /PI/proto/tests pi-tests bash -c 'set -o pipefail; ./test_stream_schedule | tail -1; ./test_server_gnmi 2>&1 | grep -E "Failure|MEASURE|\[  FAILED|\[       OK|\[  PASSED|tests ran"'
-    - name: Stream tests 25 times
+    - name: Old cleanup with a late update
       if: ${{ !cancelled() }}
-      run: docker run -w /PI/proto/tests pi-tests bash -c './test_server_gnmi --gtest_filter="*Stream*-*Measure" --gtest_repeat=25 2>&1 | grep -E "Failure|\[  FAILED  \].*ms|\[       OK" | sed "s/ (.*//" | sort | uniq -c'
+      timeout-minutes: 3
+      run: "docker run --cap-add=SYS_PTRACE -e NO_DRAIN=1 -e TEARDOWN_DELAY_MS=30 -w /PI/proto/tests pi-tests /run.sh 30 --gtest_filter=*StreamSample.ZeroInterval && exit 1 || true"
+    - name: New cleanup with a late update
+      if: ${{ !cancelled() }}
+      timeout-minutes: 5
+      run: "docker run --cap-add=SYS_PTRACE -e TEARDOWN_DELAY_MS=30 -w /PI/proto/tests pi-tests /run.sh 200 --gtest_filter=*Stream*-*Measure --gtest_repeat=5"
+    - name: Old cleanup without a delay
+      if: ${{ !cancelled() }}
+      timeout-minutes: 7
+      run: "docker run --cap-add=SYS_PTRACE -e NO_DRAIN=1 -w /PI/proto/tests pi-tests /run.sh 300 --gtest_filter=*ZeroInterval:*ShortHeartbeat:*SeveralIntervals --gtest_repeat=100 || true"
+    - name: Stream tests 50 times
+      if: ${{ !cancelled() }}
+      timeout-minutes: 14
+      run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-tests /run.sh 780 --gtest_filter=*Stream*-*Measure --gtest_repeat=50"
   bazel:
     runs-on: ubuntu-latest
     steps:

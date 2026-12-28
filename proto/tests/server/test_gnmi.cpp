@@ -874,11 +874,22 @@ class TestGNMISysrepoSubscribeStream : public TestGNMISysrepo {
   }
 
   void TearDown() override {
+    if (const char *d = getenv("TEARDOWN_DELAY_MS"))
+      std::this_thread::sleep_for(milliseconds(atoi(d)));
     EXPECT_TRUE(stream->WritesDone());
+    if (getenv("NO_DRAIN")) {
+      stream->Finish();
+      clear_futures();
+      TestGNMISysrepo::TearDown();
+      return;
+    }
+    clear_futures();
+    // The server may have sent more updates in the meantime. Finish can block
+    // forever if we do not read them.
+    while (stream->Read(&rep)) { }
     auto status = stream->Finish();
     EXPECT_TRUE(status.ok());
     EXPECT_TRUE(no_more_events());
-    clear_futures();
 
     TestGNMISysrepo::TearDown();
   }
