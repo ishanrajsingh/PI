@@ -27,7 +27,6 @@
 #include <cstdint>
 #include <deque>
 #include <future>
-#include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -1174,62 +1173,6 @@ TEST_F(TestGNMISysrepoSubscribeStreamSample, SeveralIntervals) {
   }
   check_elapsed_time(mtu_samples[3] - mtu_samples[0], 3 * milliseconds(200));
   check_elapsed_time(name_samples[7] - name_samples[0], 7 * milliseconds(75));
-}
-
-// only for this test branch
-TEST_F(TestGNMISysrepoSubscribeStreamSample, Measure) {
-  int have = 1;
-  for (int num : {1, 10, 100}) {
-    gnmi::SetRequest set;
-    for (; have < num; have++) {
-      const std::string name = "if" + std::to_string(have);
-      auto one = create_iface_req(name);
-      for (const auto &u : one.update()) {
-        auto *n = set.add_update();
-        *n->mutable_path() = one.prefix();
-        for (const auto &e : u.path().elem()) *n->mutable_path()->add_elem() = e;
-        *n->mutable_val() = u.val();
-      }
-    }
-    if (set.update_size() > 0) {
-      gnmi::SetResponse r;
-      ClientContext c;
-      EXPECT_TRUE(gnmi_stub->Set(&c, set, &r).ok());
-    }
-    for (bool all : {false, true}) for (int ms : {0, 20, 75}) {
-      gnmi::SubscribeRequest r = req;
-      auto *q = r.mutable_subscribe()->mutable_subscription(0);
-      if (all) {
-        q->clear_path();
-        GNMIPathBuilder pb(q->mutable_path());
-        pb.append("interfaces").append("interface").append("...");
-      }
-      q->set_sample_interval(ms * 1000000);
-      ClientContext c;
-      auto st = gnmi_stub->Subscribe(&c);
-      st->Write(r);
-      gnmi::SubscribeResponse x;
-      std::vector<double> gaps;
-      int64_t last = 0;
-      int leaves = 0;
-      while (gaps.size() < 100 && st->Read(&x)) {
-        if (x.sync_response()) continue;
-        leaves = x.update().update_size();
-        if (last) gaps.push_back((x.update().timestamp() - last) / 1e6);
-        last = x.update().timestamp();
-      }
-      c.TryCancel();
-      while (st->Read(&x)) { }
-      st->Finish();
-      double sum = 0, max = 0;
-      for (double g : gaps) { sum += g; max = g > max ? g : max; }
-      std::cout << "MEASURE interfaces=" << num << " leaves=" << leaves
-                << " interval=" << ms << " mean=" << sum / gaps.size()
-                << " max=" << max << std::endl;
-    }
-  }
-  std::this_thread::sleep_for(milliseconds(300));
-  event_queue.clear();
 }
 
 // The initial update has the current value, even if the server has not read

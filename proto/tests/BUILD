@@ -32,7 +32,6 @@ cc_library(
 cc_test(
     name = "pi_proto_tests",
     srcs = [
-        "server/test_stream_schedule.cpp",
         "test_p4info_convert.cpp",
         "test_proto_fe_base.h",
         "test_proto_fe_common.h",
@@ -45,7 +44,6 @@ cc_test(
     deps = [
         ":testutils",
         "//proto/frontend:pifeproto",
-        "//proto/server:stream_schedule",
         "@com_github_p4lang_p4runtime//proto/p4/v1:p4runtime_cc_proto",
         "@com_google_googletest//:gtest",
     ],
@@ -67,6 +65,7 @@ cc_test(
     deps = [
         ":testutils",
         "//proto/server:piserver",
+        "//proto/server:stream_schedule",
         "@com_github_grpc_grpc//:grpc++",
         "@com_github_p4lang_p4runtime//proto/p4/v1:p4runtime_cc_grpc",
         "@com_github_p4lang_p4runtime//proto/p4/v1:p4runtime_cc_proto",
