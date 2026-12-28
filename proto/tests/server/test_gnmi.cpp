@@ -24,6 +24,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <future>
 #include <map>
@@ -937,6 +938,49 @@ class TestGNMISysrepoSubscribeStream : public TestGNMISysrepo {
     }
   }
 
+  // Subscribes and returns the time between the first update and the last of
+  // num_updates more. We use the times at which the server read the values, as
+  // the time it takes to receive an update varies.
+  std::chrono::nanoseconds elapsed_time(size_t num_updates) {
+    EXPECT_TRUE(stream->Write(req));
+    EXPECT_TRUE(stream->Read(&rep));
+    check_update();
+    const auto first_timestamp = rep.update().timestamp();
+    auto last_timestamp = first_timestamp;
+    EXPECT_TRUE(read_sync(stream.get()));
+    for (size_t i = 0; i < num_updates; i++) {
+      auto &f = ReadFuture(stream.get(), &rep);
+      if (f.wait_for(timeout) != std::future_status::ready || !f.get()) {
+        ADD_FAILURE() << "Update " << i << " not received";
+        break;
+      }
+      check_update();
+      EXPECT_GT(rep.update().timestamp(), last_timestamp);
+      last_timestamp = rep.update().timestamp();
+    }
+    return std::chrono::nanoseconds(last_timestamp - first_timestamp);
+  }
+
+  // Delays do not add up, so the tolerance does not depend on the number of
+  // updates.
+  void check_elapsed_time(std::chrono::nanoseconds elapsed,
+                          std::chrono::nanoseconds expected) {
+    const milliseconds tolerance(50);
+    EXPECT_GT(elapsed, expected - tolerance);
+    EXPECT_LT(elapsed, expected + tolerance);
+  }
+
+  // The fixture expects its own stream to finish without an error, so this uses
+  // a separate one.
+  void check_rejected() {
+    ClientContext rejected_context;
+    auto rejected_stream = gnmi_stub->Subscribe(&rejected_context);
+    EXPECT_TRUE(rejected_stream->Write(req));
+    EXPECT_FALSE(rejected_stream->Read(&rep));
+    auto status = rejected_stream->Finish();
+    EXPECT_EQ(status.error_code(), grpc::StatusCode::INVALID_ARGUMENT);
+  }
+
   static Clock::duration time_diff(const Clock::time_point &t1,
                                    const Clock::time_point &t2) {
     return (t1 > t2) ? (t1 - t2) : (t2 - t1);
@@ -975,9 +1019,11 @@ class TestGNMISysrepoSubscribeStreamSample
     pb.append("interfaces").append("interface", {{"name", iface_name}})
         .append("config").append("mtu");
     sub->set_mode(gnmi::SAMPLE);
-    using std::chrono::duration_cast;
-    sub->set_sample_interval(
-        duration_cast<nanoseconds>(sample_interval).count());
+    set_interval(sample_interval);
+  }
+
+  void set_interval(nanoseconds interval) {
+    sub->set_sample_interval(interval.count());
   }
 
   const milliseconds sample_interval{200};
@@ -1063,7 +1109,7 @@ TEST_F(TestGNMISysrepoSubscribeStreamSample, SuppressRedundantNoHeartbeat) {
   check_update(new_mtu);
   // the change is sent at the third sample, not as soon as the server sees it
   const nanoseconds change_sample(rep.update().timestamp());
-  EXPECT_GE(change_sample - first_sample, 3 * long_interval);
+  check_elapsed_time(change_sample - first_sample, 3 * long_interval);
 }
 
 TEST_F(TestGNMISysrepoSubscribeStreamSample, UpdatesOnly) {
@@ -1081,6 +1127,58 @@ TEST_F(TestGNMISysrepoSubscribeStreamSample, UpdatesOnly) {
   auto expected = start + sample_interval;
   EXPECT_LT(time_diff(now, expected), sample_interval / 2);
   check_update();
+}
+
+// The server chooses the lowest interval it supports. We do not check its
+// value, only that we keep receiving samples.
+TEST_F(TestGNMISysrepoSubscribeStreamSample, ZeroInterval) {
+  sub->set_sample_interval(0);
+  EXPECT_GT(elapsed_time(3), nanoseconds(0));
+}
+
+// See test_stream_schedule.cpp for more tests of the intervals.
+TEST_F(TestGNMISysrepoSubscribeStreamSample, ShortInterval) {
+  set_interval(milliseconds(75));
+  check_elapsed_time(elapsed_time(8), 8 * milliseconds(75));
+}
+
+TEST_F(TestGNMISysrepoSubscribeStreamSample, SeveralIntervals) {
+  set_interval(milliseconds(200));
+  auto *sub_name = subList->add_subscription();
+  GNMIPathBuilder pb(sub_name->mutable_path());
+  pb.append("interfaces").append("interface", {{"name", iface_name}})
+      .append("config").append("name");
+  sub_name->set_mode(gnmi::SAMPLE);
+  sub_name->set_sample_interval(nanoseconds(milliseconds(75)).count());
+
+  EXPECT_TRUE(stream->Write(req));
+  std::vector<nanoseconds> mtu_samples, name_samples;
+  while (mtu_samples.size() < 4) {
+    auto &f = ReadFuture(stream.get(), &rep);
+    ASSERT_EQ(f.wait_for(timeout), std::future_status::ready);
+    ASSERT_TRUE(f.get());
+    if (rep.sync_response()) continue;
+    const nanoseconds timestamp(rep.update().timestamp());
+    if (find_update(rep.update(), iface_name, "config/name") == iface_name) {
+      name_samples.push_back(timestamp);
+    } else {
+      check_update();
+      mtu_samples.push_back(timestamp);
+    }
+  }
+  check_elapsed_time(mtu_samples.back() - mtu_samples.front(),
+                     3 * milliseconds(200));
+  // the last one is due at the same time as the last MTU sample
+  ASSERT_GE(name_samples.size(), 8u);
+  check_elapsed_time(name_samples[7] - name_samples[0], 7 * milliseconds(75));
+}
+
+TEST_F(TestGNMISysrepoSubscribeStreamSample, UnsupportedInterval) {
+  // too short and too long
+  for (uint64_t interval : {uint64_t{1}, UINT64_MAX}) {
+    sub->set_sample_interval(interval);
+    check_rejected();
+  }
 }
 
 class TestGNMISysrepoSubscribeStreamOnChange
@@ -1161,6 +1259,19 @@ TEST_F(TestGNMISysrepoSubscribeStreamOnChange, Heartbeat) {
   auto expected = start + heartbeat_interval;
   EXPECT_LT(time_diff(now, expected), 2 * refresh_interval);
   check_update();
+}
+
+TEST_F(TestGNMISysrepoSubscribeStreamOnChange, ShortHeartbeat) {
+  // shorter than the refresh interval
+  sub->set_heartbeat_interval(nanoseconds(milliseconds(20)).count());
+  check_elapsed_time(elapsed_time(20), 20 * milliseconds(20));
+}
+
+TEST_F(TestGNMISysrepoSubscribeStreamOnChange, UnsupportedHeartbeat) {
+  for (uint64_t interval : {uint64_t{1}, UINT64_MAX}) {
+    sub->set_heartbeat_interval(interval);
+    check_rejected();
+  }
 }
 
 #endif  // WITH_SYSREPO
