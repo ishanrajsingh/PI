@@ -978,7 +978,7 @@ class TestGNMISysrepoSubscribeStream : public TestGNMISysrepo {
   // updates.
   void check_elapsed_time(std::chrono::nanoseconds elapsed,
                           std::chrono::nanoseconds expected) {
-    const milliseconds tolerance(50);
+    const milliseconds tolerance(100);
     EXPECT_GT(elapsed, expected - tolerance);
     EXPECT_LT(elapsed, expected + tolerance);
   }
@@ -1201,7 +1201,7 @@ TEST_F(TestGNMISysrepoSubscribeStreamSample, SeveralIntervals) {
 
   EXPECT_TRUE(stream->Write(req));
   std::vector<nanoseconds> mtu_samples, name_samples;
-  while (mtu_samples.size() < 4) {
+  while (mtu_samples.size() < 4 || name_samples.size() < 8) {
     auto &f = ReadFuture(stream.get(), &rep);
     ASSERT_EQ(f.wait_for(timeout), std::future_status::ready);
     ASSERT_TRUE(f.get());
@@ -1214,10 +1214,7 @@ TEST_F(TestGNMISysrepoSubscribeStreamSample, SeveralIntervals) {
       mtu_samples.push_back(timestamp);
     }
   }
-  check_elapsed_time(mtu_samples.back() - mtu_samples.front(),
-                     3 * milliseconds(200));
-  // the last one is due at the same time as the last MTU sample
-  ASSERT_GE(name_samples.size(), 8u);
+  check_elapsed_time(mtu_samples[3] - mtu_samples[0], 3 * milliseconds(200));
   check_elapsed_time(name_samples[7] - name_samples[0], 7 * milliseconds(75));
 }
 

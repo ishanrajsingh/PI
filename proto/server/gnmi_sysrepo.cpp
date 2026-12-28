@@ -661,6 +661,7 @@ class SubscriptionStreamMgr {
 
       // important to refresh the session in case a Set request happened since
       // the last call to process()
+      const auto woke = StreamSchedule::Clock::now();
       sr_session_refresh(session.sess);
       const auto now = StreamSchedule::Clock::now();
       for (auto &subscription : subscriptions) {
@@ -668,6 +669,15 @@ class SubscriptionStreamMgr {
           subscription.process(session, stream, now);
       }
       last_process = StreamSchedule::Clock::now();
+      auto ms = [](StreamSchedule::Clock::duration d) {
+        return std::chrono::duration<double, std::milli>(d).count();
+      };
+      if (last_process - next_process > std::chrono::milliseconds(20)) {
+        fprintf(stderr, "SLOW at %.3f: woke late %.1f refresh %.1f read %.1f\n",
+                std::chrono::duration<double>(
+                    std::chrono::system_clock::now().time_since_epoch()).count(),
+                ms(woke - next_process), ms(now - woke), ms(last_process - now));
+      }
     }
   }
 
