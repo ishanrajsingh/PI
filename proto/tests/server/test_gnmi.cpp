@@ -22,7 +22,9 @@
 #include <grpcpp/grpcpp.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <iostream>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -1134,6 +1136,41 @@ TEST_F(TestGNMISysrepoSubscribeStreamSample, UpdatesOnly) {
 TEST_F(TestGNMISysrepoSubscribeStreamSample, ZeroInterval) {
   sub->set_sample_interval(0);
   EXPECT_GT(elapsed_time(3), nanoseconds(0));
+}
+
+// only for this test branch
+TEST_F(TestGNMISysrepoSubscribeStreamSample, Measure) {
+  for (bool all : {false, true}) for (int ms : {0, 20, 75}) {
+    gnmi::SubscribeRequest r = req;
+    auto *q = r.mutable_subscribe()->mutable_subscription(0);
+    if (all) {
+      q->clear_path();
+      GNMIPathBuilder pb(q->mutable_path());
+      pb.append("interfaces").append("interface").append("...");
+    }
+    q->set_sample_interval(ms * 1000000);
+    ClientContext c;
+    auto st = gnmi_stub->Subscribe(&c);
+    st->Write(r);
+    gnmi::SubscribeResponse x;
+    std::vector<double> gaps;
+    int64_t last = 0;
+    while (gaps.size() < 100 && st->Read(&x)) {
+      if (x.sync_response()) continue;
+      if (last) gaps.push_back((x.update().timestamp() - last) / 1e6);
+      last = x.update().timestamp();
+    }
+    auto t = Clock::now();
+    c.TryCancel();
+    while (st->Read(&x)) { }
+    st->Finish();
+    double sum = 0, max = 0;
+    for (double g : gaps) { sum += g; max = std::max(max, g); }
+    std::cout << "MEASURE all=" << all << " interval=" << ms << " mean="
+              << sum / gaps.size() << " max=" << max << " stop="
+              << std::chrono::duration<double, std::milli>(
+                     Clock::now() - t).count() << " ms\n";
+  }
 }
 
 // See test_stream_schedule.cpp for more tests of the intervals.
