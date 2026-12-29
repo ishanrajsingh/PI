@@ -29,9 +29,21 @@ jobs:
     - name: Stream tests 25 times
       if: matrix.part == 'stream'
       run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-tests /run.sh 600 --gtest_filter=*Stream* --gtest_repeat=25"
-    - name: UpdatesOnly with the earlier server code
+    - name: New test, server accepts every interval (must fail, not hang)
       if: matrix.part == 'stream' && !cancelled()
-      run: "docker build -t pi-old -f ci/old/Dockerfile ci/old && ! docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-old /run.sh 60 --gtest_filter=*UpdatesOnly"
+      run: |
+        docker build -t pi-accept ci/accept
+        for t in UnsupportedInterval UnsupportedHeartbeat; do
+          docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-accept /run.sh 60 "--gtest_filter=*$t" | tee out.txt || true
+          grep -q 'FINISHED status 1' out.txt
+        done
+    - name: Old test, server accepts every interval (hang expected)
+      if: matrix.part == 'stream' && !cancelled()
+      run: |
+        docker build -t pi-accept-old --build-arg OLD_TEST=yes ci/accept
+        for t in UnsupportedInterval UnsupportedHeartbeat; do
+          docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-accept-old /run.sh 60 "--gtest_filter=*$t" || true
+        done
   bazel:
     runs-on: ubuntu-latest
     timeout-minutes: 60
