@@ -1,0 +1,42 @@
+name: gNMI review check
+on:
+  push:
+    branches: [gnmi-review-ci]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: ${{ matrix.part }} (${{ matrix.cxx }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [suite, stream]
+        cxx: [g++, clang++]
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: recursive
+    - name: Build test image
+      run: docker build -t pi --build-arg MAKEFLAGS=-j4 --build-arg IMAGE_TYPE=test --build-arg CC=${{ matrix.cxx == 'g++' && 'gcc' || 'clang' }} --build-arg CXX=${{ matrix.cxx }} -f Dockerfile.bmv2 .
+    - name: Build the test programs
+      run: docker build -t pi-tests -f ci/Dockerfile ci
+    - name: Full test suite
+      if: matrix.part == 'suite'
+      run: |
+        docker run -w /PI pi-tests bash -c 'ec=0; uv run make check -j2 || ec=$?; (find . -name "test-suite.log" | xargs cat); exit $ec'
+    - name: Stream tests 25 times
+      if: matrix.part == 'stream'
+      run: "docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-tests /run.sh 600 --gtest_filter=*Stream* --gtest_repeat=25"
+    - name: UpdatesOnly with the earlier server code
+      if: matrix.part == 'stream' && !cancelled()
+      run: "docker build -t pi-old -f ci/old/Dockerfile ci/old && ! docker run --cap-add=SYS_PTRACE -w /PI/proto/tests pi-old /run.sh 60 --gtest_filter=*UpdatesOnly"
+  bazel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: recursive
+    - run: bazelisk test --test_output=errors //proto/tests:pi_proto_tests //proto/tests:pi_proto_server_tests
